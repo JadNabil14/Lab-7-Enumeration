@@ -292,3 +292,385 @@ The FTP server allows anonymous authentication, meaning any unauthenticated user
 
 **Limitation:**
 Anonymous FTP access is often restricted to a chroot jail with read-only permissions. The directory listing returned no visible files in this session (possibly due to passive mode data channel issues or an empty root), so actual file contents could not be verified. Some FTP servers require a valid email address as the password instead of a blank one.
+
+### Challenge 11 — SMB NSE Enumeration
+
+**Command:**
+```bash
+nmap -e eth1 -Pn -p445 --script smb-os-discovery,smb-enum-users 192.168.56.106
+```
+
+**Evidence:**
+
+<img width="805" height="811" alt="Screenshot 2026-12-18 095126" src="https://github.com/user-attachments/assets/c8350cf4-8a9a-40a6-b07c-1998d78a0fdb" />
+
+**Findings:**
+
+* **Port 445/tcp:** Open (microsoft-ds)
+
+* **MAC Address:** 08:00:27:50:74:DB (Oracle VirtualBox virtual NIC)
+
+  * Enumerated SMB Users (with RIDs):
+
+  * METASPLOITABLE\backup (RID: 1068)
+
+  * METASPLOITABLE\bin (RID: 1004)
+
+  * METASPLOITABLE\daemon (RID: 1002)
+
+  * METASPLOITABLE\dhcp (RID: 1202)
+
+  * METASPLOITABLE\distccd (RID: 1222)
+
+  * METASPLOITABLE\ftp (RID: 1214)
+
+  * METASPLOITABLE\games (RID: 1010)
+
+  * METASPLOITABLE\gnats (RID: 1082)
+
+  * METASPLOITABLE\irc (RID: 1078)
+
+  * METASPLOITABLE\klog (RID: 1206)
+
+  * METASPLOITABLE\libuuid (RID: 1200)
+
+  * METASPLOITABLE\list (RID: 1076)
+
+  * METASPLOITABLE\lp (RID: 1014)
+
+  * METASPLOITABLE\mail (RID: 1016)
+
+* **Flags:** Normal user account, Account disabled (for most entries)
+
+**Interpretation/Analysis:**
+The Samba service on port 445 allows unauthenticated user enumeration via the smb-enum-users NSE script. RID cycling revealed numerous system accounts on the target. Although most are disabled service accounts, valid usernames like msfadmin or user can be used for brute-force attacks against SSH (port 22), FTP (port 21), or Telnet (port 23). This is a high-value finding for an attacker building a target user list.
+
+**Limitation:**
+
+* The script only displays the first portion of users before the terminal output was cut off; additional accounts (including msfadmin, root, user,) may appear further down.
+
+* Samba must have restrict anonymous disabled for this enumeration to succeed; hardened SMB servers block RID cycling.
+
+### Challenge 12 — Enum4linux
+
+**Command:**
+```bash
+enum4linux -a 192.168.56.106
+```
+
+**Evidence:**
+
+<img width="805" height="811" alt="Screenshot 2026-12-18 095126" src="https://github.com/user-attachments/assets/dbc7c95f-1b06-4384-89ba-4c48c810ae5d" />
+
+**Findings:**
+
+* **Target:** 192.168.56.106
+
+* **Domain/Workgroup:** WORKGROUP
+
+* **Known Usernames:** administrator, guest, krbtgt, domain admins, root, bin, none
+
+* NetBIOS Name Table:
+
+  * METASPLOITABLE <00> — Workstation Service
+
+  * METASPLOITABLE <03> — Messenger Service
+
+  * METASPLOITABLE <20> — File Server Service
+
+  * WORKGROUP <00> — Domain/Workgroup Name
+
+  * WORKGROUP <1d> — Master Browser
+
+* **Session Check:** Server 192.168.56.106 allows sessions using username '', password '' (Null session allowed)
+
+* **Domain SID:** NULL SID (cannot determine domain/part of workgroup)
+
+**Interpretation/Analysis:**
+enum4linux -a successfully extracted NetBIOS information, known usernames, and workgroup details. The most critical finding is that the server allows null sessions (anonymous session with empty username and password). This means an unauthenticated attacker can query SMB/RPC for user lists, group memberships, and shares. The METASPLOITABLE <20> entry confirms SMB file sharing is enabled. The extracted usernames (administrator, root, guest,) provide a target list for credential attacks against SSH, FTP, and Telnet.
+
+**Limitation:**
+* The output shown in the screenshot is the first portion of the scan; share and group enumeration sections may appear further down the output.
+
+* The MAC address in the NetBIOS table shows 00-00-00-00-00-00 (possibly due to VirtualBox/NAT translation), whereas Nmap reported 08:00:27:50:74:DB.
+
+### Challenge 13 — NFS Exports
+
+**Command:**
+```bash
+showmount -e 192.168.56.106
+```
+
+**Evidence:**
+
+<img width="521" height="87" alt="Screenshot 2026-12-18 102059" src="https://github.com/user-attachments/assets/dbe578f7-9c73-4ef3-9bae-7b1e9a8c19d7" />
+
+**Findings:**
+
+* **Export list for 192.168.56.106:** / *
+
+* **Access Control:** Exported to all hosts (*).
+
+**Interpretation/Analysis:**
+The NFS server is exporting the entire root directory (/) to the entire network (*). This is a critical misconfiguration. An attacker can mount the exported directory from their own machine (mount -t nfs 192.168.56.106:/ /mnt/nfs) and read or modify files directly. If the root directory / is exported with no_root_squash, the attacker can upload a malicious SUID binary or edit /etc/passwd to gain root access on the victim. Even with root_squash, sensitive files (configuration, user data) could be read.
+
+**Limitation:**
+showmount only displays what the server is configured to export. It does not confirm whether the attacker's IP is allowed through the firewall or whether the export is mounted read-only (ro) or read-write (rw). To verify write access, an actual mount attempt and file creation test would be needed.
+
+### Challenge 14 — SNMP NSE
+
+**Command:**
+```bash
+nmap -sU -Pn -p161 --script=snmp-sysdescr,snmp-processes 192.168.56.106
+```
+
+**Evidence:**
+
+<img width="777" height="197" alt="Screenshot 2026-12-18 102546" src="https://github.com/user-attachments/assets/531ce6d4-1570-469e-a2c7-11a1d8e44bf3" />
+
+**Findings:**
+
+* **Port 161/udp:** closed (snmp)
+
+* **MAC Address:** 08:00:27:50:74:DB (Oracle VirtualBox virtual NIC)
+
+* **sysDescr / Processes:** No data returned; the NSE scripts did not execute because the port is closed.
+
+**Interpretation/Analysis:**
+Nmap's SNMP NSE scripts (snmp-sysdescr, snmp-processes) query UDP port 161 using the default community string public. In this scan, the port is reported as closed, meaning no SNMP daemon is listening on that UDP port on the target. This is consistent with the timeout seen in Challenge 4. If SNMP were open, these scripts would return the OS description and a list of running processes, which could be used to identify vulnerable services and privilege escalation paths.
+
+**Limitation:**
+* Metasploitable 2's SNMP daemon (snmpd) is not running or not bound to an external interface by default, so the NSE scripts cannot extract OS or process information.
+
+* UDP is connectionless; even if the daemon were running, VirtualBox networking could drop responses and produce a false "closed" or "open|filtered" result.
+
+### Challenge 15 — DNS Zone Transfer
+
+**Command:**
+```bash
+dig axfr @192.168.56.106 metasploitable.localdomain
+```
+
+**Evidence:**
+
+<img width="791" height="127" alt="Screenshot 2026-12-18 103334" src="https://github.com/user-attachments/assets/0df2e2ef-425c-4c37-83f1-5a8bef0c4bd3" />
+
+**Findings:**
+
+* **Result:** ; Transfer failed.
+
+* **Server:** 192.168.56.106 (BIND 9)
+
+* No DNS zone records were returned.
+
+**Interpretation/Analysis:**
+DNS Zone Transfer (AXFR) is intended for legitimate replication between primary and secondary DNS servers. The BIND server on Metasploitable 2 rejected the AXFR request from an unauthorized host, indicating that zone transfers are properly restricted (allow-transfer { localhost; };). This prevents unauthorized enumeration of internal hostnames and IP addresses. If misconfigured to allow transfers from any host, an attacker could dump the entire zone file to map the internal network.
+
+**Limitation:**
+* The dnsrecon tool crashed due to a Python version incompatibility, so dig was used instead.
+
+* Only one domain name (metasploitable.localdomain) was tested.
+
+* A failed AXFR does not rule out other DNS enumeration techniques (e.g., subdomain brute-forcing or DNSSEC NSEC walking).
+
+### Challenge 16 — Version Detection
+
+**Command:**
+```bash
+nmap -sV 192.168.56.106
+```
+
+**Evidence:**
+
+<img width="946" height="590" alt="Screenshot 2026-12-18 103826" src="https://github.com/user-attachments/assets/40231b6d-317e-40f0-8475-04a993c91ab5" />
+
+**Findings:**
+Nmap identified the following services and versions:
+
+| Port | State | Service | Version |
+| :--- | :--- | :--- | :--- |
+| 21/tcp | open | ftp | vsftpd 2.3.4 |
+| 22/tcp | open | ssh | OpenSSH 4.7p1 Debian 8ubuntu1 (protocol 2.0) |
+| 23/tcp | open | telnet | Linux telnetd |
+| 25/tcp | open | smtp | Postfix smtpd |
+| 53/tcp | open | domain | ISC BIND 9.4.2 |
+| 80/tcp | open | http | Apache httpd 2.2.8 ((Ubuntu) DAV/2) |
+| 111/tcp | open | rpcbind | 2 (RPC #100000) |
+| 139/tcp | open | netbios-ssn | Samba smbd 3.X - 4.X (workgroup: WORKGROUP) |
+| 445/tcp | open | microsoft-ds | Samba smbd 3.X - 4.X (workgroup: WORKGROUP) |
+| 513/tcp | open | login | OpenBSD or Solaris rlogind |
+| 514/tcp | open | shell | Netkit rshd |
+| 1099/tcp | open | java-rmi | GNU Classpath grmiregistry |
+| 1524/tcp | open | bindshell | Metasploitable root shell |
+| 2049/tcp | open | nfs | 2-4 (RPC #100003) |
+| 2121/tcp | open | ftp | ProFTPD 1.3.1 |
+| 3306/tcp | open | mysql | MySQL 5.0.51a-3ubuntu5 |
+| 5432/tcp | open | postgresql | PostgreSQL DB 8.3.0 - 8.3.7 |
+| 5900/tcp | open | vnc | VNC (protocol 3.3) |
+| 6000/tcp | open | X11 | (access denied) |
+| 6667/tcp | open | irc | UnrealIRCd |
+| 8009/tcp | open | ajp13 | Apache Jserv (Protocol v1.3) |
+| 8180/tcp | open | http | Apache Tomcat/Coyote JSP engine 1.1 |
+
+*   **Service Info:** `Hosts: metasploitable.localdomain, irc.metasploitable.LAN; OSs: Unix, Linux; CPE: cpe:/o:linux:linux_kernel`
+*   **MAC Address:** `08:00:27:50:74:DB` (Oracle VirtualBox virtual NIC)
+
+**Interpretation/Analysis:**
+Version detection is the bridge between enumeration and exploitation. Nmap identified outdated and highly vulnerable versions across almost every service:
+* `vsftpd 2.3.4` (port 21) contains a backdoor (CVE-2011-2523).
+* `Samba 3.X - 4.X` (ports 139/445) is an outdated Samba release vulnerable to multiple remote code execution flaws (CVE-2007-2447).
+* `ProFTPD 1.3.1` (port 2121) is another legacy FTP service with known exploits.
+* `UnrealIRCd` (port 6667) is famously vulnerable to a backdoor (CVE-2010-2075).
+* 'Apache 2.2.8`, `MySQL 5.0.51a`, and `PostgreSQL 8.3.0` are all ~2008-era versions with public exploits. Knowing these exact versions allows an attacker to search Exploit-DB or use Metasploit modules to gain initial access.
+
+**Limitations:**
+* Version detection relies on service banners and probe responses. Administrators can modify banners or use firewalls to disguise true versions.
+  
+* Some services (e.g., X11 on 6000) returned `access denied` and could not be fully fingerprinted.
+  
+* `-sV` is slower and more intrusive than a simple port scan; it may trigger IDS alerts.
+
+### Challenge 17 — OS Detection
+
+**Command:**
+```bash
+nmap -O 192.168.56.106
+```
+
+**Evidence:**
+
+<img width="882" height="642" alt="Screenshot 2026-12-18 104616" src="https://github.com/user-attachments/assets/603912b8-1da3-4303-ac28-a2f5db4f3a70" />
+
+
+**Findings:**
+*   **OS Guess:** `Linux 2.6.X`
+*   **OS Details:** `Linux 2.6.9 - 2.6.33`
+*   **Device Type:** `general purpose`
+*   **OS CPE:** `cpe:/o:linux:linux_kernel:2.6`
+*   **Network Distance:** `1 hop`
+*   **MAC Address:** `08:00:27:50:74:DB` (Oracle VirtualBox virtual NIC)
+*   **Open Ports:** 21, 22, 23, 25, 53, 80, 111, 139, 445, 512, 513, 514, 1099, 1524, 2049, 2121, 3306, 5432, 5900, 6000, 6667, 8009, 8180
+
+**Interpretation/Analysis:**
+Nmap's `-O` flag uses TCP/IP stack fingerprinting to identify the target OS. The result confirms the target is running a **Linux 2.6.x kernel** (consistent with Challenge 5's TTL=64 finding and the Debian/Ubuntu service versions from Challenge 16, such as OpenSSH 4.7p1 Debian and Apache 2.2.8 Ubuntu). Knowing the exact kernel range (`2.6.9 - 2.6.33`) allows an attacker to identify applicable privilege escalation exploits (e.g., Dirty COW / CVE-2016-5195 affects kernels before 4.8.3) and tailor post-exploitation payloads.
+
+**Limitations:**
+* Initial attempt failed because the number zero (`-0`) was typed instead of the capital letter `-O`.
+* OS detection requires at least one open and one closed TCP port to be accurate; firewalls that drop packets can cause it to fail.
+* Accuracy is not 100%; VirtualBox's virtual NIC may mask some fingerprint details compared to physical hardware.
+* The scan requires root privileges to craft raw packets.
+
+### Challenge 18 — Finger Enumeration
+
+**Command:**
+```bash
+finger @192.168.56.106
+```
+
+**Evidence:**
+
+<img width="445" height="60" alt="image" src="https://github.com/user-attachments/assets/b869d1a2-96b6-4507-aa88-2c0fa0d250c8" />
+
+
+**Findings:**
+*   **Result:** `finger: connect: connection refused`
+*   **Port 79 (Finger):** Closed / no service listening.
+*   No logged-in users were enumerated.
+
+**Interpretation/Analysis:**
+The Finger protocol (TCP port 79) is an obsolete service that historically allowed remote users to query who was logged into a system. The `connection refused` response confirms that no `fingerd` daemon is running on the target. This is a secure configuration, as the finger service is deprecated and often disabled due to information disclosure risks. If the service were active, an attacker could enumerate valid usernames and currently logged-in users, which could aid in brute-force attacks and targeting active sessions.
+
+**Limitations:**
+* Metasploitable 2 does not run a `fingerd` service by default, so this challenge cannot produce a user list on this target.
+
+### Challenge 19 — RPC Info
+
+**Command:**
+```bash
+rpcinfo -p 192.168.56.106
+```
+
+**Evidence:**
+
+<img width="445" height="60" alt="Screenshot 2026-12-18 105212" src="https://github.com/user-attachments/assets/2fb80127-8916-42d0-92a6-1062e87e9cc7" />
+
+
+**Findings:**
+The `portmapper` on UDP/TCP port 111 returned the following registered RPC services:
+
+| Program | Vers | Proto | Port | Service |
+| :--- | :--- | :--- | :--- | :--- |
+| 100000 | 2 | tcp | 111 | portmapper |
+| 100000 | 2 | udp | 111 | portmapper |
+| 100024 | 1 | udp | 35883 | status |
+| 100024 | 1 | tcp | 56601 | status |
+| 100003 | 2 | udp | 2049 | nfs |
+| 100003 | 3 | udp | 2049 | nfs |
+| 100003 | 4 | udp | 2049 | nfs |
+| 100021 | 1 | udp | 38582 | nlockmgr |
+| 100021 | 3 | udp | 38582 | nlockmgr |
+| 100021 | 4 | udp | 38582 | nlockmgr |
+| 100003 | 2 | tcp | 2049 | nfs |
+| 100003 | 3 | tcp | 2049 | nfs |
+| 100003 | 4 | tcp | 2049 | nfs |
+| 100021 | 1 | tcp | 39250 | nlockmgr |
+| 100021 | 3 | tcp | 39250 | nlockmgr |
+| 100021 | 4 | tcp | 39250 | nlockmgr |
+| 100005 | 1 | udp | 36065 | mountd |
+| 100005 | 1 | tcp | 34807 | mountd |
+| 100005 | 2 | udp | 36065 | mountd |
+| 100005 | 2 | tcp | 34807 | mountd |
+| 100005 | 3 | udp | 36065 | mountd |
+| 100005 | 3 | tcp | 34807 | mountd |
+
+**Interpretation/Analysis:**
+* rpcinfo -p` queries the portmapper on port 111 and reveals all RPC services registered on the target. Key findings:
+* **portmapper (100000)** on 111 — exposes the RPC mapping.
+* **status (100024)** on random high ports (35883/udp, 56601/tcp) — used for remote status monitoring.
+* **nfs (100003)** on 2049 — confirms the NFS service found in Challenge 13.
+* **nlockmgr (100021)** on 38582/udp and 39250/tcp — NFS lock manager.
+* **mountd (100005)** on 36065/udp and 34807/tcp — NFS mount daemon, used to process mount requests.
+
+The presence of `mountd` and `nfs` corroborates the NFS export finding (`/ *`) from Challenge 13. An attacker can use these exposed RPC services to mount the remote filesystem and potentially gain root access.
+
+**Limitations:**
+* RPC enumeration only works on Unix/Linux targets that use portmapper; Windows targets use different protocols.
+* `rpcinfo` depends on portmapper being reachable on port 111; a firewall blocking UDP/TCP 111 would prevent this enumeration.
+* The high random ports for `mountd`, `nlockmgr`, and `status` change on service restart, so they must be discovered dynamically rather than hardcoded.
+
+### Challenge 20 — DNSSEC Enumeration
+
+**Command:**
+```bash
+nmap --script dns-nsec-enum --script-args dns-nsec-enum.domains=metasploitable.localdomain 192.168.56.106
+```
+
+**Evidence:**
+
+<img width="911" height="575" alt="Screenshot 2026-12-18 105656" src="https://github.com/user-attachments/assets/beb67f1e-d57e-42b5-b949-3c9aef3dbfa4" />
+
+
+**Findings:**
+*   **Port 53/tcp:** Open (`domain`)
+*   **NSEC Enumeration Result:** `No NSEC records found`
+*   No NSEC chain disclosure or hidden DNS entries were returned.
+
+**Interpretation/Analysis:**
+DNSSEC uses NSEC/NSEC3 records to prove that a queried domain does not exist. However, NSEC records can be abused to "walk" the zone and enumerate all subdomains, even when a zone transfer (Challenge 15) is blocked. In this scan, the DNS server returned no NSEC records, indicating that DNSSEC is not configured on `metasploitable.localdomain` (consistent with Challenge 15's failed AXFR). Without DNSSEC, the server is less exposed to zone-walking attacks, but the absence of DNSSEC also means DNS responses could potentially be spoofed.
+
+**Limitations:**
+* Metasploitable 2's BIND server is not configured with DNSSEC, so the `dns-nsec-enum` script cannot demonstrate NSEC chain walking on this target.
+* Completing this challenge successfully would require a DNS server configured with DNSSEC and NSEC (not NSEC3, which hashes names and prevents zone walking).
+
+
+
+
+
+
+
+
+
+
+
+
+
