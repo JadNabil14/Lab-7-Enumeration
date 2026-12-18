@@ -8,7 +8,7 @@
 
 **Victim Machine:** Metasploitable 2 (IP: 192.168.56.106)
 
-**Attacker Machine:** Windows 10 (VirtualBox)
+**Attacker Machine:** Windows 10 (VirtualBox)/ Kali Linux
 
 ---
 
