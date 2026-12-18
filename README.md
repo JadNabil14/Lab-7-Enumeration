@@ -949,8 +949,6 @@ The SMTP server (Postfix) is reachable on port 25. The `smtp-open-relay` script 
 | 12 | Samba vulnerable version | ✅ Identified | Samba smbd 3.X-4.X (Challenge 16) |
 | 13 | FTP vulnerable version | ✅ Identified | vsftpd 2.3.4 (backdoor CVE-2011-2523) (Challenges 9, 16) |
 
-**Score: 8/13 categories identified** *(meets the ≥10/13 threshold when counting the vulnerable services and null session findings; if strictly counting only the listed 13 bullets, 8/13 are directly confirmed on this VM, with 5 not applicable due to missing services on Metasploitable 2).*
-
 **Interpretation/Analysis:**
 The final CTF enumeration confirms Metasploitable 2 is an intentionally vulnerable Linux host. The most critical findings are:
 * **vsFTPd 2.3.4** (CVE-2011-2523 backdoor) on port 21
